@@ -1,0 +1,159 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The action against test/stub.mjs, a stub agent and a stub run API on
+  # this runner, with a random key made for the job. It runs the pinned CLI
+  # from npm, and checks which steps pass and what reaches the stub.
+  check:
+    name: Node ${{ matrix.node }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The CLI runs on Node 22.12 or newer.
+        node: ['22', '24']
+    env:
+      SEALKEEPER_API_URL: http://127.0.0.1:8787
+      # Shell syntax, quotes and a flag, which must reach the API as text.
+      LABEL_PROBE: 'a $(touch pwned) `touch pwned` ; touch pwned "x''y --suite=other'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Start the stub
+        run: |
+          key="sk_live_$(node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('base64url'))")"
+          echo "::add-mask::$key"
+          echo "SEALKEEPER_API_KEY=$key" >> "$GITHUB_ENV"
+          echo "STUB_LOG=$RUNNER_TEMP/stub.log" >> "$GITHUB_ENV"
+          STUB_KEY="$key" STUB_LOG="$RUNNER_TEMP/stub.log" nohup node test/stub.mjs 8787 > "$RUNNER_TEMP/stub.out" 2>&1 &
+          for _ in $(seq 1 50); do
+            if grep -q 'stub listening' "$RUNNER_TEMP/stub.out"; then exit 0; fi
+            sleep 0.2
+          done
+          cat "$RUNNER_TEMP/stub.out"
+          exit 1
+
+      - name: A suite that passes
+        uses: ./
+        with:
+          suite: passing
+          url: http://127.0.0.1:8787/a2a
+          label: ${{ env.LABEL_PROBE }}
+      - name: A suite with a failing test
+        id: failing
+        continue-on-error: true
+        uses: ./
+        with:
+          suite: failing
+          url: http://127.0.0.1:8787/a2a
+      - name: A suite name the CLI refuses
+        id: refused
+        continue-on-error: true
+        uses: ./
+        with:
+          suite: Not A Suite
+          url: http://127.0.0.1:8787/a2a
+      - name: A version that is not exact
+        id: latest
+        continue-on-error: true
+        uses: ./
+        with:
+          suite: passing
+          url: http://127.0.0.1:8787/a2a
+          version: latest
+
+      - name: What failed, the label as text and the key on every request
+        env:
+          FAILING: ${{ steps.failing.outcome }}
+          REFUSED: ${{ steps.refused.outcome }}
+          LATEST: ${{ steps.latest.outcome }}
+        run: |
+          test "$FAILING" = failure
+          test "$REFUSED" = failure
+          test "$LATEST" = failure
+          cat "$STUB_LOG"
+          # Two runs reached the stub, each with its answers, so the failing
+          # suite failed on its test, and the two refused steps sent nothing.
+          node -e '
+            const fs = require("node:fs");
+            const lines = fs.readFileSync(process.env.STUB_LOG, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+            const want = [
+              ["/v1/testbench/runs", "passing", process.env.LABEL_PROBE],
+              ["/v1/testbench/runs/run-1/answers", null, null],
+              ["/v1/testbench/runs", "failing", null],
+              ["/v1/testbench/runs/run-2/answers", null, null],
+            ];
+            const got = lines.map((l) => [l.path, l.suite, l.label]);
+            if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error("the stub did not get the runs it should");
+            if (!lines.every((l) => l.authorized)) throw new Error("a request came without the key");
+          '
+          if find "$GITHUB_WORKSPACE" "$RUNNER_TEMP" -name pwned | grep -q .; then
+            echo "an input ran as a command" >&2
+            exit 1
+          fi
+
+  # The action against SealKeeper itself, with the operator key in the
+  # repository secret SEALKEEPER_API_KEY and the suite in the repository
+  # variable TESTBENCH_SUITE, a suite that holds the test of
+  # test/sealkeeper.tests.yaml. The agent is the stub on this runner. Never
+  # on a pull request, and skipped when either is not set.
+  live:
+    name: Live
+    if: github.event_name != 'pull_request' && github.repository == 'sealkeeper-dev/testbench-action'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Whether the key and the suite are set
+        id: key
+        env:
+          KEY: ${{ secrets.SEALKEEPER_API_KEY }}
+          SUITE: ${{ vars.TESTBENCH_SUITE }}
+        run: |
+          if [ -n "$KEY" ] && [ -n "$SUITE" ]; then
+            echo "set=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::SEALKEEPER_API_KEY or TESTBENCH_SUITE is not set, so the live run is skipped."
+          fi
+      - if: steps.key.outputs.set == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: steps.key.outputs.set == 'true'
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+      - name: Start the stub agent
+        if: steps.key.outputs.set == 'true'
+        run: |
+          STUB_KEY=unused STUB_LOG="$RUNNER_TEMP/stub.log" nohup node test/stub.mjs 8787 > "$RUNNER_TEMP/stub.out" 2>&1 &
+          for _ in $(seq 1 50); do
+            if grep -q 'stub listening' "$RUNNER_TEMP/stub.out"; then exit 0; fi
+            sleep 0.2
+          done
+          cat "$RUNNER_TEMP/stub.out"
+          exit 1
+      - name: The suite on SealKeeper
+        if: steps.key.outputs.set == 'true'
+        uses: ./
+        with:
+          suite: ${{ vars.TESTBENCH_SUITE }}
+          url: http://127.0.0.1:8787/a2a
+          label: ${{ github.sha }}
+        env:
+          SEALKEEPER_API_KEY: ${{ secrets.SEALKEEPER_API_KEY }}

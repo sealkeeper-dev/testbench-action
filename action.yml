@@ -1,0 +1,57 @@
+name: SealKeeper Testbench
+description: Run a suite of your SealKeeper Testbench tests against your agent, and fail the step when a test fails.
+author: The SealKeeper Authors
+branding:
+  icon: check-circle
+  color: blue
+
+inputs:
+  suite:
+    description: The suite to run.
+    required: true
+  url:
+    description: The address the suite's tests call, your agent's A2A endpoint.
+    required: true
+  label:
+    description: A name for the run, such as a commit. Optional.
+    required: false
+    default: ''
+  version:
+    description: The exact SealKeeper CLI version to run, such as 0.6.6.
+    required: false
+    default: '0.6.6'
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      # Every input reaches the script through the environment, so no input
+      # becomes part of the script's text. The operator key is read by the
+      # CLI from SEALKEEPER_API_KEY, which the calling step sets.
+      env:
+        INPUT_SUITE: ${{ inputs.suite }}
+        INPUT_URL: ${{ inputs.url }}
+        INPUT_LABEL: ${{ inputs.label }}
+        INPUT_VERSION: ${{ inputs.version }}
+      run: |
+        # An exact version only, so the run is the CLI that was pinned.
+        if [[ ! "$INPUT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+          echo "version takes an exact SealKeeper CLI version such as 0.6.6, not a tag or a range" >&2
+          exit 2
+        fi
+        # Each value is joined to its flag, so a value that starts with a
+        # dash is read as the value and never as another flag.
+        args=("--suite=$INPUT_SUITE" "--url=$INPUT_URL")
+        if [ -n "$INPUT_LABEL" ]; then
+          args+=("--label=$INPUT_LABEL")
+        fi
+        cli=(npx --yes --ignore-scripts --package="sealkeeper@$INPUT_VERSION" -- sealkeeper)
+        # A CLI that cannot be fetched is a run that could not complete, so
+        # it exits 2 and never reads as a failed test.
+        if ! "${cli[@]}" --version > /dev/null; then
+          echo "could not fetch SealKeeper CLI $INPUT_VERSION from npm" >&2
+          exit 2
+        fi
+        # The CLI's own exit code ends the step, 0 when every test passed, 1
+        # when a test failed and 2 when the run could not complete.
+        exec "${cli[@]}" testbench test "${args[@]}"

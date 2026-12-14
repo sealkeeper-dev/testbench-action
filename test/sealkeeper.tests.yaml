@@ -1,0 +1,13 @@
+# The suite the Live job of .github/workflows/ci.yml runs against the stub
+# agent of test/stub.mjs, which answers pong to ping. Push it with
+#   npx sealkeeper testbench tests push test/sealkeeper.tests.yaml --suite <suite>
+# and set the repository variable TESTBENCH_SUITE to that suite.
+tests:
+  - name: answers-pong
+    skillId: echo
+    input:
+      kind: text
+      value: ping
+    matcher:
+      kind: equals
+      value: pong
