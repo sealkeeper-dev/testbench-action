@@ -17,9 +17,9 @@ inputs:
     required: false
     default: ''
   version:
-    description: The exact SealKeeper CLI version to run, such as 0.6.6.
+    description: The exact SealKeeper CLI version to run, such as 0.6.7.
     required: false
-    default: '0.6.6'
+    default: '0.6.7'
 
 runs:
   using: composite
@@ -36,7 +36,7 @@ runs:
       run: |
         # An exact version only, so the run is the CLI that was pinned.
         if [[ ! "$INPUT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-          echo "version takes an exact SealKeeper CLI version such as 0.6.6, not a tag or a range" >&2
+          echo "version takes an exact SealKeeper CLI version such as 0.6.7, not a tag or a range" >&2
           exit 2
         fi
         # Each value is joined to its flag, so a value that starts with a

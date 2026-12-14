@@ -21,7 +21,7 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '24'
-      - uses: sealkeeper-dev/testbench-action@<commit-sha> # v0.1.0
+      - uses: sealkeeper-dev/testbench-action@<commit-sha> # v0.1.1
         with:
           suite: smoke
           url: https://staging.example.com/a2a
@@ -74,7 +74,7 @@ The CLI starts a run of the suite on SealKeeper, sends each test's input to `url
 Pin the action by the full commit SHA of a release, never by a tag or a branch. Read the commit of a release tag with
 
 ```sh
-git ls-remote https://github.com/sealkeeper-dev/testbench-action refs/tags/v0.1.0
+git ls-remote https://github.com/sealkeeper-dev/testbench-action refs/tags/v0.1.1
 ```
 
 and put that SHA after the `@`, with the tag in a comment beside it. The action runs the exact CLI version in `version` with `npx`, with no install scripts.
